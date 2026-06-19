@@ -1,0 +1,39 @@
+# uni-agent agent config for the Tencent AGS (e2b) backend.
+# Used via: actor_rollout_ref.rollout.agent.agent_loop_config_path=<this file>
+#
+# AGS access is e2b-only (no swe-rex) and capped at 10 concurrent sandboxes, so
+# keep `concurrency` (and the rollout num_workers) <= 10 for the test runs.
+- name: swe_agent
+  _target_: uni_agent.agent_loop.UniAgentLoop
+
+  concurrency: 8            # <= AGS 10-sandbox cap
+  log_dir: /tmp/ags_swe_agent_logs
+  mask_abnormal_exit_traj: false
+  tool_parser: qwen3_coder
+
+  interaction:
+    action_timeout: 120
+    max_turns: 40
+
+  env:
+    deployment:
+      type: ags_e2b
+      template: jdtest_mount_ports     # AGS console tool name (E2B template)
+      domain: ap-guangzhou.tencentags.com
+      # api_key: taken from E2B_API_KEY env if omitted
+      deployment_timeout: 600          # sandbox lifetime (>=300)
+      timeout: 120                     # per-command default timeout
+      startup_timeout: 120
+      # image: <per-task SWE image>    # set per-sample via extra_info.tools_kwargs.env.deployment.image
+    env_variables:
+      PAGER: cat
+      GIT_PAGER: cat
+      TQDM_DISABLE: "1"
+
+  tools:
+    - name: str_replace_editor
+    - name: execute_bash
+    - name: submit
+
+  reward:
+    eval_timeout: 300

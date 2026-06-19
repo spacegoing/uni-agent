@@ -181,12 +181,49 @@ class VefaasDeploymentConfig(BaseModel):
         return VefaasDeployment.from_config(self, run_id)
 
 
+class AgsE2bDeploymentConfig(BaseModel):
+    """Configuration for Tencent AGS deployment over the e2b API.
+
+    Our AGS account exposes only the e2b-compatible data plane + ``envd`` (no
+    swe-rex). ``AgsE2bDeployment`` drives the sandbox with the ``e2b`` SDK.
+    """
+
+    template: str = "jdtest_mount_ports"
+    """AGS console tool/template name passed to ``Sandbox.create(template=...)``."""
+    domain: str = "ap-guangzhou.tencentags.com"
+    """e2b data-plane domain (``E2B_DOMAIN``). Region-specific."""
+    api_key: str | None = None
+    """e2b API key. If None, taken from the ``E2B_API_KEY`` environment variable."""
+    image: str | None = None
+    """Optional per-task image to override the template's image (via AGS x-custom-config)."""
+    custom_config: dict[str, Any] | None = None
+    """Extra fields merged into the AGS x-custom-config metadata (ports, resources, command...)."""
+    metadata: dict[str, str] | None = None
+    """Extra sandbox metadata."""
+    timeout: float = 120.0
+    """Default timeout for runtime operations (per-command)."""
+    startup_timeout: float = 120.0
+    """Timeout for the initial bash session handshake."""
+    deployment_timeout: float = 1800.0
+    """Sandbox lifetime in seconds (AGS minimum 300)."""
+
+    type: Literal["ags_e2b"] = "ags_e2b"
+    """Discriminator for (de)serialization/CLI. Do not change."""
+    model_config = ConfigDict(extra="forbid")
+
+    def get_deployment(self, run_id: str):
+        from .ags_e2b.deployment import AgsE2bDeployment
+
+        return AgsE2bDeployment.from_config(self, run_id)
+
+
 DeployConfig: TypeAlias = Annotated[
     VefaasDeploymentConfig
     | LocalDeploymentConfig
     | LocalAttachDeploymentConfig
     | HostDeploymentConfig
     | LocalNativeDeploymentConfig
-    | ModalDeploymentConfig,
+    | ModalDeploymentConfig
+    | AgsE2bDeploymentConfig,
     Field(discriminator="type"),
 ]

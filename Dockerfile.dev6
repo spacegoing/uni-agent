@@ -1,0 +1,12 @@
+FROM registry.cn-sh-02.sensecore.cn/ccr-jd/verl-uniagent-ags:vllm020.dev5
+# dev6 = dev5 + the uni-agent AGS pieces that dev5 (branched from dev2+verl090)
+# never included: the e2b AGS deployment backend, the simple_file reward, and
+# the AGS agent config. uni_agent is an editable install at /opt/uni-agent.
+COPY uni_agent/deployment/ags_e2b/deployment.py /opt/uni-agent/uni_agent/deployment/ags_e2b/deployment.py
+COPY uni_agent/deployment/ags_e2b/__init__.py   /opt/uni-agent/uni_agent/deployment/ags_e2b/__init__.py
+COPY uni_agent/deployment/config.py             /opt/uni-agent/uni_agent/deployment/config.py
+COPY uni_agent/reward/simple_file.py            /opt/uni-agent/uni_agent/reward/simple_file.py
+COPY uni_agent/reward/registry.py               /opt/uni-agent/uni_agent/reward/registry.py
+COPY examples/agent_train/agent_config_ags.yaml /opt/uni-agent/examples/agent_train/agent_config_ags.yaml
+# sanity: imports must resolve at build time
+RUN python3 -c "from uni_agent.reward import simple_file; from uni_agent.deployment.ags_e2b.deployment import AgsE2bDeployment; print('dev6 imports OK')"
