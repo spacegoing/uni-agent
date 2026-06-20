@@ -1,0 +1,133 @@
+# Qwen3-30B-A3B MoE — new-image (vLLM 0.20.2) GRPO RayJob, 8×B300.
+#
+# This is the CLEAN, production launch template for the new stable image.
+# It bakes in the two fixes found during the MoE weight-sync debug
+# (see dev_notes/moe_weight_sync_debug.html):
+#   1. VLLM_USE_FLASHINFER_MOE_FP16=0  (env, below) — forces vLLM's TRITON
+#      unquantized-MoE backend so w13/w2 stay in the standard 3D layout that
+#      verl's per-expert weight-sync loader handles. Without it, vLLM 0.20.2
+#      auto-selects FlashInfer-TRTLLM on Blackwell → 4D block layout →
+#      "shard_dim=0 is not a valid data dimension for a 3D tensor".
+#   2. rollout expert_parallel_size=1 + moe_tensor_parallel_size=1 + INFER_TP=2
+#      (entrypoint) — the verl-v0.8/0.9 defaults are trtllm-only / TP=4 makes
+#      per-expert intermediate (768/4) not a multiple of 128.
+#
+# Apply from the host:  kubectl create -f rayjob_qwen3_newimage.yaml
+# Image: clean dev5 (NO [VERLDBG] print spam). For weight-capture debugging
+# swap to ...:vllm020.dbg and add enforce_eager=True to the entrypoint.
+#
+# Cancel:  kubectl delete rayjob -l training-type=qwen3-moe
+
+apiVersion: ray.io/v1
+kind: RayJob
+metadata:
+  name: q30bm-ags-int
+  namespace: default
+  labels:
+    submitter: lichang93
+    framework-type: Ray
+    training-type: qwen3-moe
+    loss_mode: "grpo"
+    image-line: "vllm020"
+spec:
+  # total_training_steps: set a real number for a full run; 20 here = smoke.
+  # For fast bring-up add: actor_rollout_ref.rollout.enforce_eager=True
+  #   (skips vLLM CUDA-graph capture; the weight sync is unaffected).
+  entrypoint: 'bash /root/myCodeLab/host/downloads/datasets/ags_test/integrated_entry.sh'
+  shutdownAfterJobFinishes: true
+  ttlSecondsAfterFinished: 300
+  submissionMode: HTTPMode
+
+  rayClusterSpec:
+    rayVersion: '2.55.1'
+
+    headGroupSpec:
+      rayStartParams:
+        dashboard-host: '0.0.0.0'
+        num-gpus: '8'
+      template:
+        metadata:
+          labels:
+            training-type: qwen3-moe
+            loss_mode: "grpo"
+        spec:
+          imagePullSecrets:
+          - name: jdsecret
+          containers:
+          - name: ray-head
+            image: registry.cn-sh-02.sensecore.cn/ccr-jd/verl-uniagent-ags:vllm020.dev6
+            imagePullPolicy: IfNotPresent
+            env: &full_env
+            # --- FIX: force vLLM TRITON MoE backend (standard 3D w13 layout) ---
+            - {name: VLLM_USE_FLASHINFER_MOE_FP16,    value: '0'}
+            - {name: NCCL_SOCKET_IFNAME,              value: eth0}
+            - {name: NCCL_IB_GID_INDEX,               value: '5'}
+            - {name: NCCL_IB_TC,                      value: '96'}
+            - {name: NCCL_IB_HCA,                     value: 'mlx5_10:1,mlx5_11:1,mlx5_12:1,mlx5_13:1,mlx5_14:1,mlx5_15:1,mlx5_16:1,mlx5_17:1'}
+            - {name: NCCL_IB_TIMEOUT,                 value: '22'}
+            - {name: NCCL_IB_RETRY_CNT,               value: '13'}
+            - {name: NCCL_IB_ADAPTIVE_ROUTING,        value: '1'}
+            - {name: NCCL_BUFFSIZE,                   value: '16777216'}
+            - {name: NCCL_P2P_NET_CHUNKSIZE,          value: '524288'}
+            - {name: NCCL_CROSS_NIC,                  value: '1'}
+            - {name: NCCL_MIN_NCHANNELS,              value: '32'}
+            - {name: NCCL_IB_QPS_PER_CONNECTION,      value: '8'}
+            - {name: NCCL_NVLS_ENABLE,                value: '0'}
+            - {name: NVSHMEM_IB_GID_INDEX,            value: '5'}
+            - {name: NVSHMEM_IB_TRAFFIC_CLASS,        value: '96'}
+            - {name: NVSHMEM_IBGDA_NIC_HANDLER,       value: gpu}
+            - {name: NVSHMEM_IB_ENABLE_IBGDA,         value: '1'}
+            - {name: NVSHMEM_IBGDA_ENABLE_MULTI_PORT, value: '1'}
+            - {name: NVSHMEM_HCA_LIST,                value: 'mlx5_10,mlx5_11,mlx5_12,mlx5_13,mlx5_14,mlx5_15,mlx5_16,mlx5_17'}
+            - {name: MELLANOX_VISIBLE_DEVICES,        value: '10,11,12,13,14,15,16,17'}
+            - {name: UCX_NET_DEVICES,                 value: eth0}
+            - {name: VLLM_ATTENTION_BACKEND,          value: FLASH_ATTN}
+            - {name: VLLM_USE_V1,                     value: '1'}
+            - {name: CUDA_DEVICE_MAX_CONNECTIONS,     value: '1'}
+            - {name: PYTHONPYCACHEPREFIX,             value: /tmp/pycache}
+            - {name: RAY_USAGE_STATS_ENABLED,         value: '0'}
+            - {name: RAY_ENABLE_OPENTELEMETRY,        value: '0'}
+            - {name: TORCH_NCCL_ASYNC_ERROR_HANDLING, value: '1'}
+            - {name: RAYJOB_NAME,                     value: "q30bm-ags-int"}
+            resources:
+              requests: {nvidia.com/gpu: '8', rdma-training/roce: '1', cpu: '176', memory: 1920Gi}
+              limits:   {nvidia.com/gpu: '8', rdma-training/roce: '1', cpu: '176', memory: 1920Gi}
+            securityContext:
+              capabilities:
+                add: [IPC_LOCK]
+            volumeMounts: &full_mounts
+            - {name: afs-pvc, mountPath: /root/myCodeLab/host, subPath: lichang93/st_verl_dockerfile}
+            - {name: afs-pvc, mountPath: /root/myCodeLab/host/downloads, subPath: lichang93/downloads}
+            - {name: shm,     mountPath: /dev/shm}
+          volumes: &full_volumes
+          - {name: afs-pvc, persistentVolumeClaim: {claimName: pvc-jdwzpnv}}
+          - {name: shm,     emptyDir: {medium: Memory, sizeLimit: 60Gi}}
+
+    workerGroupSpecs:
+    - groupName: workers
+      replicas: 7
+      minReplicas: 7
+      maxReplicas: 7
+      rayStartParams:
+        num-gpus: '8'
+      template:
+        metadata:
+          labels:
+            training-type: qwen3-moe
+            loss_mode: "grpo"
+        spec:
+          imagePullSecrets:
+          - name: jdsecret
+          containers:
+          - name: ray-worker
+            image: registry.cn-sh-02.sensecore.cn/ccr-jd/verl-uniagent-ags:vllm020.dev6
+            imagePullPolicy: IfNotPresent
+            env: *full_env
+            resources:
+              requests: {nvidia.com/gpu: '8', rdma-training/roce: '1', cpu: '176', memory: 1920Gi}
+              limits:   {nvidia.com/gpu: '8', rdma-training/roce: '1', cpu: '176', memory: 1920Gi}
+            securityContext:
+              capabilities:
+                add: [IPC_LOCK]
+            volumeMounts: *full_mounts
+          volumes: *full_volumes
